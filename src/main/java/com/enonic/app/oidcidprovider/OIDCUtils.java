@@ -7,8 +7,8 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Supplier;
 
 import com.auth0.jwt.JWT;
@@ -19,6 +19,7 @@ import com.auth0.jwt.interfaces.DecodedJWT;
 import com.enonic.app.oidcidprovider.handler.IdProviderConfigService;
 import com.enonic.app.oidcidprovider.jwt.JwtUtil;
 import com.enonic.app.oidcidprovider.jwt.RSAAlgorithmProvider;
+import com.enonic.app.oidcidprovider.jwt.TenantIssuer;
 import com.enonic.app.oidcidprovider.mapper.MapMapper;
 import com.enonic.xp.script.bean.BeanContext;
 import com.enonic.xp.script.bean.ScriptBean;
@@ -30,8 +31,6 @@ public class OIDCUtils
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private static final Base64.Encoder B64URL_NOPAD = Base64.getUrlEncoder().withoutPadding();
-
-    private static final String TENANT_ID_PLACEHOLDER = "{tenantid}";
 
     private Supplier<IdProviderConfigService> idProviderConfigServiceSupplier;
 
@@ -87,19 +86,12 @@ public class OIDCUtils
             algorithm = Algorithm.none();
         }
 
-        String resolvedIssuer;
-        if ( issuer.contains( TENANT_ID_PLACEHOLDER ) )
+        final String tid = decodedJWT.getClaim( "tid" ).asString();
+        final String resolvedIssuer =
+            TenantIssuer.resolve( issuer, tid, allowedTenants == null ? List.of() : Arrays.asList( allowedTenants ) );
+        if ( resolvedIssuer == null )
         {
-            final String tid = decodedJWT.getClaim( "tid" ).asString();
-            if ( allowedTenants == null || Arrays.stream( allowedTenants ).noneMatch( p -> "*".equals( p ) || Objects.equals( p, tid ) ) )
-            {
-                throw new IllegalStateException( "Invalid TenantId: " + tid );
-            }
-            resolvedIssuer = issuer.replace( TENANT_ID_PLACEHOLDER, tid );
-        }
-        else
-        {
-            resolvedIssuer = issuer;
+            throw new IllegalStateException( "Invalid TenantId: " + tid );
         }
 
         final JWTVerifier verifier = JWT.require( algorithm )
