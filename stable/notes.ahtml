@@ -441,12 +441,43 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 <div id="toc" class="toc2">
 <div id="toctitle">Table of Contents</div>
 <ul class="sectlevel1">
+<li><a href="#version_4_1">Version 4.1</a></li>
 <li><a href="#version_4_0">Version 4.0</a></li>
 <li><a href="#version_3_0">Version 3.0</a></li>
 </ul>
 </div>
 </div>
 <div id="content">
+<div class="sect1">
+<h2 id="version_4_1"><a class="link" href="#version_4_1">Version 4.1</a></h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Synced with OIDC ID Provider 5.1, without its device login and its XP 8.2 features. Requires XP 8.1.</p>
+</div>
+<div class="paragraph">
+<p>What&#8217;s new:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Group membership from the <code>groups</code> claim with configurable mapping and sync mode, see <a href="config.ahtml#groups-from-claim">Groups from claim</a>. The existing Microsoft Graph API group sync (<code>createAndUpdateGroupsOnLoginFromGraphApi</code>) is still available, see <a href="config.ahtml#graph-api-groups">Fetch groups from Microsoft Graph API</a>.</p>
+</li>
+<li>
+<p>Bearer token auto login hardened: the token&#8217;s issuer can be checked (<code>autoLogin.allowedIssuer</code>), a token without audience or with a failing userinfo call is refused.</p>
+</li>
+<li>
+<p>Logging in from several browser tabs at once no longer fails with 409 Conflict.</p>
+</li>
+<li>
+<p>Secrets and tokens are redacted from debug logs.</p>
+</li>
+<li>
+<p>GraalJS compatibility.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
 <div class="sect1">
 <h2 id="version_4_0"><a class="link" href="#version_4_0">Version 4.0</a></h2>
 <div class="sectionbody">
@@ -491,7 +522,7 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 </div>
 <div id="footer">
 <div id="footer-text">
-Last updated 2026-12-14 15:03:23 UTC
+Last updated 2026-12-14 15:07:18 UTC
 </div>
 </div>
 </body>
