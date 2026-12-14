@@ -3,6 +3,7 @@ const wellKnownService = require('/lib/configFile/wellKnownService');
 
 const END_SESSION_ADDITIONAL_PARAMETERS_PATTERN = '^idprovider\.[a-zA-Z0-9_-]+\.endSession\.additionalParameters\.(\\d+)\.(key|value)$';
 const ADDITIONAL_ENDPOINTS = "^idprovider\.[a-zA-Z0-9_-]+\.additionalEndpoints\.(\\d+)\.(name|url)$";
+const GROUPS_MAPPING_PATTERN = '^idprovider\.[a-zA-Z0-9_-]+\.groups\.mapping\.(\\d+)\.(value|group)$';
 const GROUP_FILTER =
     /^idprovider\.[a-zA-Z0-9_-]+\.groupFilter\.(\d+)\.(groupProperty|regexp|and)$/;
 
@@ -59,7 +60,10 @@ exports.getIdProviderConfig = function (idProviderName) {
             createSession: rawIdProviderConfig[`${idProviderKeyBase}.autoLogin.createSession`] === 'true' || false,
             wsHeader: rawIdProviderConfig[`${idProviderKeyBase}.autoLogin.wsHeader`] === 'true' || false,
             allowedAudience: parseStringArray(rawIdProviderConfig[`${idProviderKeyBase}.autoLogin.allowedAudience`]),
+            allowedIssuer: parseStringArray(rawIdProviderConfig[`${idProviderKeyBase}.autoLogin.allowedIssuer`]),
+            applyGroups: rawIdProviderConfig[`${idProviderKeyBase}.autoLogin.applyGroups`] === 'true' || false,
         },
+        groups: parseGroups(rawIdProviderConfig, idProviderKeyBase, idProviderName),
         userEventPrefix: rawIdProviderConfig[`${idProviderKeyBase}.userEventPrefix`] || app.name,
         userEventMode: rawIdProviderConfig[`${idProviderKeyBase}.userEventMode`] || 'local',
         createAndUpdateGroupsOnLoginFromGraphApi: rawIdProviderConfig[`${idProviderKeyBase}.createAndUpdateGroupsOnLoginFromGraphApi`] ===
@@ -79,7 +83,7 @@ exports.getIdProviderConfig = function (idProviderName) {
 
     if (hasProperty(rawIdProviderConfig, idProviderKeyBase, 'endSession')) {
         config.endSession = {
-            url: required(rawIdProviderConfig[`${idProviderKeyBase}.endSession.url`], 'endSession.url', idProviderName),
+            url: rawIdProviderConfig[`${idProviderKeyBase}.endSession.url`] || null,
             idTokenHintKey: rawIdProviderConfig[`${idProviderKeyBase}.endSession.idTokenHintKey`] || null,
             postLogoutRedirectUriKey: rawIdProviderConfig[`${idProviderKeyBase}.endSession.postLogoutRedirectUriKey`] || null,
             additionalParameters: extractPropertiesToArray(rawIdProviderConfig, `${idProviderKeyBase}.endSession.additionalParameters.`,
@@ -129,6 +133,19 @@ function takeConfigurationFromWellKnownEndpoint(config) {
     config.tokenUrl = wellKnownConfiguration.token_endpoint;
     config.userinfoUrl = wellKnownConfiguration.userinfo_endpoint;
     config.jwksUri = wellKnownConfiguration.jwks_uri;
+
+    if (wellKnownConfiguration.end_session_endpoint) {
+        if (!config.endSession) {
+            config.endSession = {
+                url: wellKnownConfiguration.end_session_endpoint,
+                idTokenHintKey: null,
+                postLogoutRedirectUriKey: null,
+                additionalParameters: [],
+            };
+        } else if (!config.endSession.url) {
+            config.endSession.url = wellKnownConfiguration.end_session_endpoint;
+        }
+    }
 }
 
 function validate(config, idProviderName) {
@@ -145,8 +162,55 @@ function validate(config, idProviderName) {
 
     checkArrayConfig(config.additionalEndpoints, 'additionalEndpoints', idProviderName);
     if (config.endSession) {
+        required(config.endSession.url, 'endSession.url', idProviderName);
         checkArrayConfig(config.endSession.additionalParameters, 'endSession.additionalParameters', idProviderName);
     }
+}
+
+function parseGroups(rawConfig, idProviderKeyBase, idProviderName) {
+    const claim = rawConfig[`${idProviderKeyBase}.groups.claim`] || null;
+    if (!claim) {
+        return null;
+    }
+
+    const rawSyncMode = rawConfig[`${idProviderKeyBase}.groups.syncMode`];
+    let syncMode = 'add';
+    if (rawSyncMode === 'sync') {
+        syncMode = 'sync';
+    } else if (rawSyncMode && rawSyncMode !== 'add') {
+        log.warning(`Unknown groups.syncMode '${rawSyncMode}' for ID Provider '${idProviderName}'; falling back to 'add'.`);
+    }
+
+    const groupKeyPrefix = `group:${idProviderName}:`;
+    const mapping = extractPropertiesToArray(rawConfig, `${idProviderKeyBase}.groups.mapping.`, GROUPS_MAPPING_PATTERN)
+        .filter(entry => {
+            if (!entry || !entry.value || !entry.group) {
+                if (entry) {
+                    log.warning(`Ignoring incomplete groups.mapping entry for ID Provider '${idProviderName}'; both 'value' and 'group' are required.`);
+                }
+                return false;
+            }
+            const parts = entry.group.split(':');
+            if (parts.length !== 3 || parts[0] !== 'group' || parts[2] === '') {
+                log.warning(`Ignoring groups.mapping entry with malformed group key '${entry.group}' for ID Provider '${idProviderName}'; must be in the format 'group:${idProviderName}:<name>'.`);
+                return false;
+            }
+            if (parts[1] !== idProviderName) {
+                log.warning(`Ignoring groups.mapping entry with cross-IDP group key '${entry.group}' for ID Provider '${idProviderName}'; must start with '${groupKeyPrefix}'.`);
+                return false;
+            }
+            return true;
+        });
+
+    if (mapping.length === 0) {
+        log.warning(`groups.claim is configured but no valid mapping entries for ID Provider '${idProviderName}'; feature has no effect.`);
+    }
+
+    return {
+        claim: claim,
+        syncMode: syncMode,
+        mapping: mapping,
+    };
 }
 
 function extractPropertiesToArray(rawConfig, basePropertyPath, propertyPattern) {

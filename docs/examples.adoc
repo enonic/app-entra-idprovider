@@ -33,4 +33,24 @@ idprovider.entra.mappings.displayName=@@{userinfo.given_name} @@{userinfo.family
 idprovider.entra.rules.allowedTenants=12345678-1234-1234-1234-123456789abc 87654321-4321-4321-4321-cba987654321
 ----
 
+== Groups from the `groups` claim
+
+Example mapping Entra group GUIDs to Enonic groups, with `syncMode=sync` so memberships
+in the mapped groups always reflect the token (stale memberships are revoked on login).
+
+.com.enonic.app.entraidprovider.cfg:
+[source,properties]
+----
+autoinit=true
+idprovider.entra.oidcWellKnownEndpoint=https://login.microsoftonline.com/<tenant>/v2.0/.well-known/openid-configuration
+idprovider.entra.clientId=********
+idprovider.entra.clientSecret=********
+idprovider.entra.groups.claim=groups
+idprovider.entra.groups.mapping.0.value=e89a3118-2e11-4f8c-9b3a-aaaaaaaaaaaa
+idprovider.entra.groups.mapping.0.group=group:entra:admins
+idprovider.entra.groups.mapping.1.value=b4c2a912-1234-5678-90ab-bbbbbbbbbbbb
+idprovider.entra.groups.mapping.1.group=group:entra:developers
+idprovider.entra.groups.syncMode=sync
+----
+
 

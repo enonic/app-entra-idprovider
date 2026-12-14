@@ -26,6 +26,12 @@ public class ConfigFileTest
     }
 
     @Test
+    public void testAllowedIssuer()
+    {
+        runFunction( "/lib/configFile/configIdProvider-test.js", "testAllowedIssuer" );
+    }
+
+    @Test
     public void testValidationOfAdditionalEndpoints()
     {
         runFunction( "/lib/configFile/configIdProvider-test.js", "testValidationOfAdditionalEndpoints" );
@@ -35,5 +41,23 @@ public class ConfigFileTest
     public void testValidationOfEndSessionAdditionalParameters()
     {
         runFunction( "/lib/configFile/configIdProvider-test.js", "testValidationOfEndSessionAdditionalParameters" );
+    }
+
+    @Test
+    public void testGroupsClaimWithoutMappings()
+    {
+        runFunction( "/lib/configFile/configIdProvider-test.js", "testGroupsClaimWithoutMappings" );
+    }
+
+    @Test
+    public void testGroupsDropsInvalidMappingEntries()
+    {
+        runFunction( "/lib/configFile/configIdProvider-test.js", "testGroupsDropsInvalidMappingEntries" );
+    }
+
+    @Test
+    public void testGroupsUnknownSyncModeFallsBackToAdd()
+    {
+        runFunction( "/lib/configFile/configIdProvider-test.js", "testGroupsUnknownSyncModeFallsBackToAdd" );
     }
 }

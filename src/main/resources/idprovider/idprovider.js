@@ -201,17 +201,19 @@ function generateRedirectUrl() {
 
 
 exports.handle401 = redirectToAuthorizationEndpoint;
+
 exports.get = handleAuthenticationResponse;
+
 exports.logout = logout;
 
 exports.autoLogin = function (req) {
     const idProviderConfig = configLib.getIdProviderConfig();
+
+    const jwtToken = extractJwtToken(req, idProviderConfig);
+
     if (!idProviderConfig.jwksUri) {
         return;
     }
-
-    const jwtToken = extractJwtToken(req, idProviderConfig);
-    log.debug(`AutoLogin: JWT Token: ${jwtToken}`);
 
     if (!jwtToken) {
         requestLib.autoLoginFailed();

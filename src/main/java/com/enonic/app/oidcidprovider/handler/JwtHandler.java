@@ -1,9 +1,7 @@
 package com.enonic.app.oidcidprovider.handler;
 
 import java.util.List;
-import java.util.Set;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,6 +11,7 @@ import com.auth0.jwt.interfaces.DecodedJWT;
 
 import com.enonic.app.oidcidprovider.jwt.JwtUtil;
 import com.enonic.app.oidcidprovider.jwt.RSAAlgorithmProvider;
+import com.enonic.app.oidcidprovider.jwt.TenantIssuer;
 import com.enonic.app.oidcidprovider.mapper.MapMapper;
 import com.enonic.xp.script.bean.BeanContext;
 import com.enonic.xp.script.bean.ScriptBean;
@@ -31,7 +30,18 @@ public class JwtHandler
         this.idProviderConfigServiceSupplier = context.getService( IdProviderConfigService.class );
     }
 
-    public MapSerializable validateTokenAndGetPayload( final String jwtToken, final String idProviderName, final List<String> allowedAudience )
+    public MapSerializable validateTokenAndGetPayload( final String jwtToken, final String idProviderName, final List<String> allowedAudience,
+                                                       final List<String> allowedIssuer )
+    {
+        return validateTokenAndGetPayload( jwtToken, idProviderName, allowedAudience, allowedIssuer, List.of() );
+    }
+
+    /**
+     * An allowed issuer may be a multi-tenant template naming {@code {tenantid}}: it is filled in with the token's {@code tid}
+     * when that tenant is one of {@code allowedTenants}.
+     */
+    public MapSerializable validateTokenAndGetPayload( final String jwtToken, final String idProviderName, final List<String> allowedAudience,
+                                                       final List<String> allowedIssuer, final List<String> allowedTenants )
     {
         if ( jwtToken == null )
         {
@@ -42,15 +52,20 @@ public class JwtHandler
         {
             DecodedJWT decodedJwt = JWT.decode( jwtToken );
 
-            if ( !allowedAudience.isEmpty() && decodedJwt.getAudience() != null )
+            if ( !allowedAudience.isEmpty() &&
+                ( decodedJwt.getAudience() == null || decodedJwt.getAudience().stream().noneMatch( allowedAudience::contains ) ) )
             {
-                Set<String> intersection =
-                    decodedJwt.getAudience().stream().distinct().filter( allowedAudience::contains ).collect( Collectors.toSet() );
-                if ( intersection.isEmpty() )
-                {
-                    LOG.debug( "Invalid audience: {}", decodedJwt.getAudience() );
-                    return null;
-                }
+                LOG.debug( "Invalid audience: {}", decodedJwt.getAudience() );
+                return null;
+            }
+
+            final String tid = decodedJwt.getClaim( "tid" ).asString();
+            if ( !allowedIssuer.isEmpty() && ( decodedJwt.getIssuer() == null || allowedIssuer.stream()
+                .map( issuer -> TenantIssuer.resolve( issuer, tid, allowedTenants ) )
+                .noneMatch( decodedJwt.getIssuer()::equals ) ) )
+            {
+                LOG.debug( "Invalid issuer: {}", decodedJwt.getIssuer() );
+                return null;
             }
 
             RSAAlgorithmProvider rsaAlgorithmProvider = idProviderConfigServiceSupplier.get().getAlgorithmProvider( idProviderName );
