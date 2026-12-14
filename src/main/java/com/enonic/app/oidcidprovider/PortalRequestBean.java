@@ -123,7 +123,7 @@ public class PortalRequestBean
         }
 
         final Map<String, Object> flow = taken.get( 0 );
-        rememberBrowser( session, (String) flow.get( BROWSER ) );
+        rememberBrowser( session, browserName( session ) );
 
         final Context context = Context.fromMap( flow );
 
@@ -194,11 +194,13 @@ public class PortalRequestBean
     }
 
     /**
-     * Keeps the name a flow was bound to in the session, before the login that follows renews the
+     * Keeps the name the session goes by at a callback, before the login that follows renews the
      * session id. XP copies session attributes into the renewed session, so the flows of the user's
-     * other tabs, bound to the old name, still complete. Concurrent callbacks remember the same name,
-     * so the replicated store may order their writes as it likes. A new name comes only with a new
-     * session id, that is one per login the session goes through, so the list stays short.
+     * other tabs, bound to that name, still complete: those started before this login, and those
+     * started after an earlier one, which a callback that remembered only its own flow's name would
+     * lose at the next renewal. Concurrent callbacks remember the same name, so the replicated store
+     * may order their writes as it likes. A new name comes only with a new session id, that is one
+     * per login the session goes through, so the list stays short.
      */
     @SuppressWarnings("unchecked")
     private void rememberBrowser( final HttpSession session, final String name )
