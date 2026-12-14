@@ -19,6 +19,8 @@ function resolveClaimValue(userinfo, claimPath) {
     return current;
 }
 
+// Returns null when the claim cannot be read: a non-array, non-string value
+// (object, number, ...) says nothing about the user's groups.
 function normalizeToArray(raw, claimPath) {
     if (raw == null) {
         return [];
@@ -29,11 +31,19 @@ function normalizeToArray(raw, claimPath) {
     if (typeof raw === 'string') {
         return [raw];
     }
-    // Non-array, non-string (object, number, ...). Notably Entra's groups overage
-    // indirection (_claim_names / hasgroups) lands here and is silently skipped;
-    // the Entra fork is responsible for resolving overage before this point.
-    log.debug(`Groups claim [${claimPath}] resolved to a non-array, non-string value; ignoring`);
-    return [];
+    log.debug(`Groups claim [${claimPath}] resolved to a non-array, non-string value; leaving group memberships as they are`);
+    return null;
+}
+
+// Microsoft Entra leaves the groups claim out for users in more than 200 groups and
+// points elsewhere instead: `_claim_names: { groups: 'src1' }` (with `_claim_sources`)
+// or, in the implicit flow, `hasgroups: true`. The groups are then unknown, not empty.
+function isGroupsOverage(userinfo, claimPath) {
+    const claimNames = userinfo._claim_names;
+    if (claimNames && typeof claimNames === 'object' && claimNames[claimPath] != null) {
+        return true;
+    }
+    return userinfo.hasgroups === true || userinfo.hasgroups === 'true';
 }
 
 // Parse the local part ('name') out of a 'group:<idp>:<name>' key.
@@ -45,7 +55,9 @@ function localPart(groupKey) {
 // Resolve the configured claim path against the merged claims object and return
 // the deduplicated list of Enonic group keys the user should be a member of,
 // according to the mapping. Returns [] when the feature is disabled, the claim
-// is missing or non-array, or no values match the mapping.
+// is missing, or no values match the mapping. Returns null when the user's groups
+// are unknown (groups overage, or a claim that is not a list): applyGroups then
+// changes nothing.
 exports.resolveGroupKeysFromClaims = function (idProviderConfig, claims) {
     const groups = idProviderConfig.groups;
     if (!groups) {
@@ -54,7 +66,14 @@ exports.resolveGroupKeysFromClaims = function (idProviderConfig, claims) {
 
     const userinfo = (claims && claims.userinfo) || {};
     const raw = resolveClaimValue(userinfo, groups.claim);
+    if (raw == null && isGroupsOverage(userinfo, groups.claim)) {
+        log.debug(`Groups claim [${groups.claim}] is an overage indirection; leaving group memberships as they are`);
+        return null;
+    }
     const values = normalizeToArray(raw, groups.claim);
+    if (values === null) {
+        return null;
+    }
 
     const mapping = groups.mapping || [];
     const result = [];
@@ -115,7 +134,11 @@ exports.applyGroups = function (idProviderConfig, userKey, desiredGroupKeys) {
         return;
     }
 
-    const desired = desiredGroupKeys || [];
+    if (desiredGroupKeys == null) {
+        // The user's groups are unknown; do not add or revoke anything.
+        return;
+    }
+    const desired = desiredGroupKeys;
     const mapped = (groups.mapping || []).map(m => m.group);
 
     desired.forEach(groupKey => {

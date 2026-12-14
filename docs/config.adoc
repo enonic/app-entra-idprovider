@@ -158,7 +158,7 @@ NOTE: Groups referenced by the mapping are created automatically when the applic
 |Keycloak |`realm_access.roles` (built-in), or `groups` with a Group Membership mapper
 |===
 
-NOTE: Microsoft Entra emits a "groups overage" indirection instead of the group list for users in more than 200 groups. Resolving it requires a Graph API call and is not handled by this app; such tokens result in no group changes.
+NOTE: Microsoft Entra emits a "groups overage" indirection instead of the group list for users in more than 200 groups (`_claim_names` naming the claim, or `hasgroups`). Resolving it requires a Graph API call and is not handled by this app; such tokens result in no group changes, in `sync` mode too. The same holds for a claim whose value is neither a list nor a string. A token that leaves the claim out without such an indirection counts as no groups.
 
 === Handling group rot
 
