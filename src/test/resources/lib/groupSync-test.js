@@ -151,12 +151,40 @@ exports.testResolve_sameValueMappedToMultipleGroups_appliesAll = () => {
     test.assertJsonEquals(['group:okta:admins', 'group:okta:superusers'], result);
 };
 
-exports.testResolve_nonArrayObject_returnsEmpty = () => {
-    // Entra overage indirection shape; should be silently ignored.
+exports.testResolve_nonArrayObject_returnsNull = () => {
+    // A claim that is not a list says nothing about the user's groups.
     const result = groupSync.resolveGroupKeysFromClaims(oktaConfig(), {
         userinfo: { groups: { _claim_names: { groups: 'src1' }, hasgroups: true } },
     });
+    test.assertNull(result);
+};
+
+exports.testResolve_entraOverage_returnsNull = () => {
+    // Entra leaves `groups` out and names it in `_claim_names` at the top level.
+    const result = groupSync.resolveGroupKeysFromClaims(oktaConfig(), {
+        userinfo: {
+            _claim_names: { groups: 'src1' },
+            _claim_sources: { src1: { endpoint: 'https://graph.microsoft.com/v1.0/users/x/getMemberObjects' } },
+        },
+    });
+    test.assertNull(result);
+};
+
+exports.testResolve_entraOverageImplicitFlow_returnsNull = () => {
+    test.assertNull(groupSync.resolveGroupKeysFromClaims(oktaConfig(), { userinfo: { hasgroups: true } }));
+};
+
+exports.testResolve_overageForAnotherClaim_returnsEmpty = () => {
+    // `_claim_names` that does not name the configured claim does not hide it.
+    const result = groupSync.resolveGroupKeysFromClaims(oktaConfig(), { userinfo: { _claim_names: { roles: 'src1' } } });
     test.assertJsonEquals([], result);
+};
+
+exports.testResolve_claimPresentDespiteOverageMarker_usesClaim = () => {
+    const result = groupSync.resolveGroupKeysFromClaims(oktaConfig(), {
+        userinfo: { groups: ['Admins'], hasgroups: true },
+    });
+    test.assertJsonEquals(['group:okta:admins'], result);
 };
 
 //-------------------------------------------------------
@@ -202,6 +230,17 @@ exports.testApply_syncMode_leavesNonMappedUntouched = () => {
     groupSync.applyGroups(oktaConfig({ syncMode: 'sync' }), 'user:okta:bob', ['group:okta:admins']);
 
     // Only mapped-but-not-desired groups may be revoked; here all desired present, none mapped extra.
+    test.assertEquals(0, calls.removed.length);
+};
+
+exports.testApply_syncMode_unknownGroupsChangesNothing = () => {
+    resetAuth({
+        existing: ['group:okta:admins', 'group:okta:devs'],
+        memberships: ['group:okta:admins', 'group:okta:devs'],
+    });
+    groupSync.applyGroups(oktaConfig({ syncMode: 'sync' }), 'user:okta:bob', null);
+
+    test.assertEquals(0, calls.added.length);
     test.assertEquals(0, calls.removed.length);
 };
 

@@ -406,6 +406,20 @@ public class PortalRequestBeanTest
     }
 
     @Test
+    public void aFlowStartedBetweenTwoLoginsCompletesAfterTheSecond()
+    {
+        node.storeContext( "state1" );
+        node.storeContext( "state2" );
+        node.removeContext( "state1" );
+        node.renewSession();
+        node.storeContext( "state3" );
+        node.removeContext( "state2" );
+        node.renewSession();
+
+        assertEquals( "nonce-state3", node.removeContext( "state3" ).get( "nonce" ) );
+    }
+
+    @Test
     public void anotherBrowserCannotCompleteTheFlowAndDoesNotDisturbIt()
     {
         node.storeContext( "state1" );
