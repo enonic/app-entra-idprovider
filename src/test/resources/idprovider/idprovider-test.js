@@ -33,7 +33,6 @@ testUtils.mockAndGetUpdaterFunc('/lib/config', {
         autoLogin: {
             createUser: true,
             createSession: false,
-            audienceFromVhost: false,
             applyGroups: false,
             wsHeader: false,
         },

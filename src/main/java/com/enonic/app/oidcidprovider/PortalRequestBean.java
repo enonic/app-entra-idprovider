@@ -7,11 +7,9 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.LinkedHashSet;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
@@ -123,7 +121,7 @@ public class PortalRequestBean
         }
 
         final Map<String, Object> flow = taken.get( 0 );
-        rememberBrowser( session, (String) flow.get( BROWSER ) );
+        rememberBrowser( session, browserName( session ) );
 
         final Context context = Context.fromMap( flow );
 
@@ -194,11 +192,13 @@ public class PortalRequestBean
     }
 
     /**
-     * Keeps the name a flow was bound to in the session, before the login that follows renews the
+     * Keeps the name the session goes by at a callback, before the login that follows renews the
      * session id. XP copies session attributes into the renewed session, so the flows of the user's
-     * other tabs, bound to the old name, still complete. Concurrent callbacks remember the same name,
-     * so the replicated store may order their writes as it likes. A new name comes only with a new
-     * session id, that is one per login the session goes through, so the list stays short.
+     * other tabs, bound to that name, still complete: those started before this login, and those
+     * started after an earlier one, which a callback that remembered only its own flow's name would
+     * lose at the next renewal. Concurrent callbacks remember the same name, so the replicated store
+     * may order their writes as it likes. A new name comes only with a new session id, that is one
+     * per login the session goes through, so the list stays short.
      */
     @SuppressWarnings("unchecked")
     private void rememberBrowser( final HttpSession session, final String name )
@@ -233,47 +233,6 @@ public class PortalRequestBean
     public boolean isAutoLoginFailed()
     {
         return Boolean.TRUE.equals( this.portalRequest.getRawRequest().getAttribute( autoLoginAttr ) );
-    }
-
-    /**
-     * Whether the virtual host of the request accepts a bearer token naming these audiences, by the
-     * rule XP applies when the token is handed over at login: an audience the host declares, or a URL
-     * at or under the host's own that the request is at or below. XP's issuer name is not an audience
-     * for an upstream token.
-     */
-    public boolean acceptsAudience( final List<String> audience )
-    {
-        final HttpServletRequest rawRequest = portalRequest.getRawRequest();
-        final VirtualHost virtualHost = rawRequest == null ? null : VirtualHostHelper.getVirtualHost( rawRequest );
-        final Set<String> named = audience.stream().filter( Objects::nonNull ).collect( Collectors.toUnmodifiableSet() );
-        if ( virtualHost == null || named.isEmpty() )
-        {
-            return false;
-        }
-        // A name none of the audiences is, so that none of them counts as XP's own.
-        String notNamed = "";
-        while ( named.contains( notNamed ) )
-        {
-            notNamed += "-";
-        }
-        return virtualHost.acceptsAudience( named, notNamed, requestedUrl( rawRequest ) );
-    }
-
-    /**
-     * The URL the request came to as the client sent it, the one XP holds the audience against; null
-     * when the path is not in canonical form.
-     */
-    private String requestedUrl( final HttpServletRequest rawRequest )
-    {
-        final String path = VirtualHostHelper.getRequestedPath( rawRequest );
-        if ( path == null )
-        {
-            return null;
-        }
-        final String scheme = portalRequest.getScheme();
-        final int port = portalRequest.getPort();
-        final boolean defaultPort = port <= 0 || ( "https".equals( scheme ) ? port == 443 : "http".equals( scheme ) && port == 80 );
-        return scheme + "://" + portalRequest.getHost() + ( defaultPort ? "" : ":" + port ) + path;
     }
 
     public String getRedirectUri()

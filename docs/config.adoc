@@ -158,7 +158,7 @@ NOTE: Groups referenced by the mapping are created automatically when the applic
 |Keycloak |`realm_access.roles` (built-in), or `groups` with a Group Membership mapper
 |===
 
-NOTE: Microsoft Entra emits a "groups overage" indirection instead of the group list for users in more than 200 groups. Resolving it requires a Graph API call and is not handled by this app; such tokens result in no group changes.
+NOTE: Microsoft Entra emits a "groups overage" indirection instead of the group list for users in more than 200 groups (`_claim_names` naming the claim, or `hasgroups`). Resolving it requires a Graph API call and is not handled by this app; such tokens result in no group changes, in `sync` mode too. The same holds for a claim whose value is neither a list nor a string. A token that leaves the claim out without such an indirection counts as no groups.
 
 === Handling group rot
 
@@ -200,7 +200,7 @@ NOTE: To enable Autologin, you need to specify the `jwksUri` in the ID Provider 
 autoLogin.createUser=(true|false) // <1>
 autoLogin.createSession=(false|true) // <2>
 autoLogin.wsHeader=(false|true) // <3>
-autoLogin.allowedAudience=(space separated strings, or @@{vhost.audience}) // <4>
+autoLogin.allowedAudience=(space separated strings) // <4>
 autoLogin.applyGroups=(true|false, defaults to false) // <5>
 autoLogin.allowedIssuer=(space separated strings) // <6>
 ----
@@ -208,77 +208,9 @@ autoLogin.allowedIssuer=(space separated strings) // <6>
 <1> If you disable 'createUser', the user will be logged in, but not persisted as a user within Enonic. If `true`, a user will be created automatically if it doesn't exist.
 <2> Optionally create a session in Enonic when the user is logged in. By default, the user will be logged in with `REQUEST` scope.
 <3> ID provider will look for a token in the Sec-WebSocket-Protocol header.
-<4> Set to `@@{vhost.audience}`: the accepted audiences are those the virtual host declares, see <<#tokens-through-xp, tokens through XP>>. A space-separated list of audiences is *deprecated*: it still works, with a warning in the log, and the placeholder will become the default. A token must name one of the listed audiences; a token that names none at all is refused.
+<4> The audiences (`aud`) a token may name. A token must name one of the listed audiences; a token that names none at all is refused. When empty, the audience is not checked.
 <5> When `true`, also apply <<#groups-from-claim,groups from claim>> sync during Bearer autoLogin. The claim is resolved against the raw JWT payload (no userinfo endpoint is called).
-<6> The issuers (`iss`) a token may name, compared as written. With `+allowedAudience=@@{vhost.audience}+` it defaults to the provider's `issuer`, so a token signed with the provider's keys for another tenant is refused; list the issuers here when the provider's access tokens name another one than its `issuer`. With an audience list the issuer is checked only when this is set. An issuer containing `+{tenantid}+`, such as the one the multi-tenant endpoints (`organizations`, `common`) publish, is filled in with the token's `tid` claim when that tenant is listed in `rules.allowedTenants`; a token of any other tenant is refused.
-
-[#tokens-through-xp]
-=== Tokens through XP
-
-With `autoLogin.allowedAudience=@@{vhost.audience}`, XP decides what a verified token may do here, by the same rules as for its own tokens. This needs XP 8.2 or later: an older XP declares no audiences, so in this mode it accepts no upstream token at all. The virtual host that receives the token accepts the audiences it declares in `com.enonic.xp.web.vhost.cfg` (`+mapping.<name>.audience+`), its own URL, and a URL under it that the request is at or below - the endpoint a client names when it asks for a token for what it calls; a token for any other audience is refused, and no user is created or changed. The token must also name an <<#autologin, allowed issuer>>, the provider's own unless others are listed. XP's issuer name, which XP's own tokens may carry, is not an audience for an upstream token. The token's scopes take effect in the APIs that accept scopes: such an API refuses a token that carries none of the scopes it accepts, a token without scopes included. XP's management APIs accept XP's own scopes, such as `+read:repo+` or `+admin+`; an application's API accepts the scopes its descriptor lists, XP's or an application's (`+<application>:<name>+`). For that, the provider must issue the scopes under those ids. Everywhere else XP leaves the scopes alone: the request runs with the user's memberships, and a controller checks a scope itself, with `authLib.hasScope`.
-
-The placeholder cannot be combined with an audience list.
-
-.Accepting tokens issued for an API
-[source,properties]
-----
-# com.enonic.app.entraidprovider.cfg
-idprovider.myoidcprovider.autoLogin.allowedAudience=@@{vhost.audience}
-----
-
-[source,properties]
-----
-# com.enonic.xp.web.vhost.cfg
-mapping.api.host = api.example.com
-mapping.api.source = /
-mapping.api.target = /
-mapping.api.idProvider.myoidcprovider = default
-mapping.api.idProvider.myoidcprovider.flows = autologin
-mapping.api.audience = https://service.example.com/api
-----
-
-The audience of an ID token is the client id; the audience of an access token is the API it was issued for. Declare on the host the one for the kind of token it receives.
-
-[#clients]
-== Clients for XP's tokens
-
-XP 8.2 and later issues its own access tokens to command-line tools and other clients of this ID provider's users, after the user approves on XP's consent page. This app has no consent page of its own: XP shows the one of the `system` ID provider, which must be enabled on the virtual host that serves the `device` or `code` flow. What a client may ask for are XP's scopes and those the installed applications define in their application descriptors, as far as an API where the token will be used accepts them. Who a client is, is registered with the ID provider in XP. The configuration can declare clients, and the app registers them when it starts, with `autoinit=true`: a client is created if missing and brought up to date if present, and clients declared elsewhere are left alone. See https://developer.enonic.com/docs/platform/stable/security/access-tokens[access tokens] in the platform documentation for what scopes and clients are.
-
-.com.enonic.app.entraidprovider.cfg
-[source,properties]
-----
-client.0.id=(string, required) // <1>
-client.0.displayName=(string, optional)
-client.0.uri=(string, optional) // <2>
-client.0.logoUri=(string, optional)
-client.0.policyUri=(string, optional)
-client.0.tosUri=(string, optional)
-client.0.grantTypes=(space-separated, optional) // <3>
-client.0.redirectUris=(space-separated, optional) // <4>
-client.0.scope=(space-separated scope ids, optional) // <5>
-client.0.resource=(space-separated, optional)
-client.0.grantTtl=(ISO 8601 duration, optional) // <6>
-client.0.enabled=(true|false, optional, defaults to true)
-----
-
-<1> The client id, as the client sends it in `+client_id+`.
-<2> The client's website, logo, privacy policy and terms of service, linked from the consent page.
-<3> The flows the client may use: `+urn:ietf:params:oauth:grant-type:device_code+`, `+authorization_code+`, `+refresh_token+`. A flow not listed is refused to it.
-<4> The redirect URIs the client may be sent an authorization code to, matched exactly. Loopback addresses need no registration.
-<5> The most scopes and audiences the client may ask for, and what it gets when it names none. Omit for any.
-<6> How long a grant to the client lives, such as `P30D`. Omit for XP's default.
-
-TIP: For more clients, iterate the counter (`client.1.id`, ...). A client that registers itself, as MCP clients do, needs no entry here.
-
-XP refuses a client it does not know, so a client that does not register itself needs an entry. The Enonic CLI is the exception: XP knows `enonic-cli` for every ID provider, with device login (`enonic login`), the authorization code flow with a loopback redirect (`enonic login --browser`) and refresh tokens. An entry for `enonic-cli` overrides XP's, for instance to cap its scopes or set a grant lifetime; list the flows it may use in `grantTypes`, as an entry replaces XP's grants too. XP's is a default client; where XP's `system.properties` sets `xp.defaultCliClient = false` there is none, and the CLI logs in only on an ID provider with such an entry:
-
-[source,properties]
-----
-client.0.id=enonic-cli
-client.0.displayName=Enonic CLI
-client.0.grantTypes=urn:ietf:params:oauth:grant-type:device_code authorization_code refresh_token
-client.0.grantTtl=P7D
-----
+<6> The issuers (`iss`) a token may name, compared as written. When empty, the issuer is not checked. The signature only says the token was signed with the provider's keys, and Microsoft signs for every tenant with the same keys, so list your tenant's issuers here. An issuer containing `+{tenantid}+`, such as `+https://login.microsoftonline.com/{tenantid}/v2.0+` for the multi-tenant endpoints (`organizations`, `common`), is filled in with the token's `tid` claim when that tenant is listed in `rules.allowedTenants`; a token of any other tenant is refused.
 
 == endSession
 
@@ -410,20 +342,6 @@ idprovider.<name>.jwksUri=(string)
 # Rules
 idprovider.<name>.rules.allowedTenants=(space separated strings, or * for all)
 
-# Clients for XP's tokens, see <<#clients, above>>
-idprovider.<name>.client.<n>.id=(string)
-idprovider.<name>.client.<n>.displayName=(string)
-idprovider.<name>.client.<n>.uri=(string)
-idprovider.<name>.client.<n>.logoUri=(string)
-idprovider.<name>.client.<n>.policyUri=(string)
-idprovider.<name>.client.<n>.tosUri=(string)
-idprovider.<name>.client.<n>.grantTypes=(space separated)
-idprovider.<name>.client.<n>.redirectUris=(space separated)
-idprovider.<name>.client.<n>.scope=(space separated scope ids)
-idprovider.<name>.client.<n>.resource=(space separated)
-idprovider.<name>.client.<n>.grantTtl=(ISO 8601 duration)
-idprovider.<name>.client.<n>.enabled=(true|false)
-
 # User mappings
 idprovider.<name>.useUserinfo=(true|false)
 idprovider.<name>.claimUsername=(string)
@@ -447,6 +365,7 @@ idprovider.<name>.autoLogin.createUser=(true|false)
 idprovider.<name>.autoLogin.createSession=(true|false)
 idprovider.<name>.autoLogin.wsHeader=(false|true)
 idprovider.<name>.autoLogin.allowedAudience=(space separated strings)
+idprovider.<name>.autoLogin.allowedIssuer=(space separated strings)
 idprovider.<name>.autoLogin.applyGroups=(true|false, defaults to false)
 
 # User Events

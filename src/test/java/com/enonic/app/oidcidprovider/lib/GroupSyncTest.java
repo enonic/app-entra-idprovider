@@ -67,9 +67,33 @@ public class GroupSyncTest
     }
 
     @Test
-    public void testResolve_nonArrayObject_returnsEmpty()
+    public void testResolve_nonArrayObject_returnsNull()
     {
-        run( "testResolve_nonArrayObject_returnsEmpty" );
+        run( "testResolve_nonArrayObject_returnsNull" );
+    }
+
+    @Test
+    public void testResolve_entraOverage_returnsNull()
+    {
+        run( "testResolve_entraOverage_returnsNull" );
+    }
+
+    @Test
+    public void testResolve_entraOverageImplicitFlow_returnsNull()
+    {
+        run( "testResolve_entraOverageImplicitFlow_returnsNull" );
+    }
+
+    @Test
+    public void testResolve_overageForAnotherClaim_returnsEmpty()
+    {
+        run( "testResolve_overageForAnotherClaim_returnsEmpty" );
+    }
+
+    @Test
+    public void testResolve_claimPresentDespiteOverageMarker_usesClaim()
+    {
+        run( "testResolve_claimPresentDespiteOverageMarker_usesClaim" );
     }
 
     @Test
@@ -94,6 +118,12 @@ public class GroupSyncTest
     public void testApply_syncMode_leavesNonMappedUntouched()
     {
         run( "testApply_syncMode_leavesNonMappedUntouched" );
+    }
+
+    @Test
+    public void testApply_syncMode_unknownGroupsChangesNothing()
+    {
+        run( "testApply_syncMode_unknownGroupsChangesNothing" );
     }
 
     @Test
