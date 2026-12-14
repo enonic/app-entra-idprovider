@@ -120,6 +120,53 @@ defaultGroups=(space separated group keys) // <6>
 <5> `email` mapping uses `+@@{expression}+` format, e.g. `@@{userinfo.email}`.
 <6> `defaultGroups` makes all users member of the specified Enonic groups. The group name must be in the format `group:[idprovidername]:[groupname]`, e.g. `group:myidprovider:authors`.
 
+[#groups-from-claim]
+== Groups from claim
+
+While `defaultGroups` only applies at user-creation time, this feature keeps a user's Enonic group memberships in sync with a claim in the OIDC token on *every* login. The IdP supplies a list of groups/roles in a claim, and a mapping table translates each claim value into an Enonic group key.
+
+NOTE: The feature is disabled by default. Presence of `groups.claim` is what enables it. Existing configurations are unaffected.
+
+.com.enonic.app.entraidprovider.cfg
+[source,properties]
+----
+# Groups from claim
+groups.claim=(string, optional) // <1>
+groups.mapping.0.value=(string, required) // <2>
+groups.mapping.0.group=(string, required) // <3>
+groups.syncMode=(add|sync, optional, defaults to "add") // <4>
+----
+
+<1> `groups.claim` is the path to the groups claim in the merged claims object. If the value contains `:` (a URI scheme or URN, e.g. `https://app.example.com/groups`) it is treated as a single literal key. Otherwise it is split on `.` as a dotted path, e.g. `groups` or `realm_access.roles`. The feature is disabled when this property is absent or empty.
+<2> `value` is the literal value as it appears in the OIDC claim array. It is compared with strict, case-sensitive equality.
+<3> `group` is the Enonic group key the value maps to. It must be in the format `group:[idprovidername]:[groupname]` and must reference *this* ID provider. Cross-IDP keys are rejected. Values not listed in the mapping are ignored.
+<4> `syncMode` controls revocation. `add` only adds the user to mapped groups present in the claim. `sync` additionally removes the user from mapped groups *not* present in the claim. Only groups that appear in this mapping are ever touched — manual memberships, `defaultGroups`, and groups managed elsewhere are preserved.
+
+TIP: For multiple groups, add more lines and iterate the array counter (`groups.mapping.1.value`, `groups.mapping.1.group`, ...).
+
+NOTE: Groups referenced by the mapping are created automatically when the application starts and whenever its configuration file changes (which restarts the app) — not lazily on first login. So a mapped group is available in the admin Users app for permission setup right away, before anyone logs in. Eager creation requires `autoinit=true` (the same flag that auto-creates the ID providers themselves); if a mapped group is still missing at login it is skipped with a warning.
+
+=== Choosing the claim for your provider
+
+[cols="1,2"]
+|===
+|Provider |Typical `groups.claim`
+
+|Okta |`groups` (add the `groups` scope and a claim with a filter in a custom Authorization Server)
+|Microsoft Entra ID |`groups` (configured via `groupMembershipClaims` in the app manifest; values are GUIDs by default, so map each GUID to a group key)
+|Auth0 |a namespaced URI set by a post-login Action, e.g. `https://app.example.com/groups`
+|Keycloak |`realm_access.roles` (built-in), or `groups` with a Group Membership mapper
+|===
+
+NOTE: Microsoft Entra emits a "groups overage" indirection instead of the group list for users in more than 200 groups. Resolving it requires a Graph API call and is not handled by this app; such tokens result in no group changes.
+
+=== Handling group rot
+
+Over time, groups referenced by old mappings or memberships granted from claims that no longer apply can accumulate ("group rot"). There are two strategies:
+
+* `syncMode=add` (default) plus periodic out-of-band cleanup — safest; the app never revokes memberships.
+* `syncMode=sync` — OIDC becomes authoritative for the mapped groups, and stale memberships are removed automatically on the next login. Sync mode only ever touches groups that appear in the mapping, so it is safe to enable without affecting manually-assigned or default groups.
+
 == Additional endpoints
 
 You may optionally specify additional Endpoints to fetch and store more user data in the Enonic user profile.
@@ -137,6 +184,7 @@ additionalEndpoints.0.url=(string, required)
 TIP: For multiple endpoints, simply add more lines, and iterate the array counter.
 
 
+[#autologin]
 == Autologin
 
 Autologin is a concept in Enonic XP, where every request (without an existing session) may automatically be logged in. This is for instance useful if you want to support authentication for an API, rather than a regular website.
@@ -152,13 +200,85 @@ NOTE: To enable Autologin, you need to specify the `jwksUri` in the ID Provider 
 autoLogin.createUser=(true|false) // <1>
 autoLogin.createSession=(false|true) // <2>
 autoLogin.wsHeader=(false|true) // <3>
-autoLogin.allowedAudience=(space separated strings) // <4>
+autoLogin.allowedAudience=(space separated strings, or @@{vhost.audience}) // <4>
+autoLogin.applyGroups=(true|false, defaults to false) // <5>
+autoLogin.allowedIssuer=(space separated strings) // <6>
 ----
 
 <1> If you disable 'createUser', the user will be logged in, but not persisted as a user within Enonic. If `true`, a user will be created automatically if it doesn't exist.
 <2> Optionally create a session in Enonic when the user is logged in. By default, the user will be logged in with `REQUEST` scope.
 <3> ID provider will look for a token in the Sec-WebSocket-Protocol header.
-<4> `allowedAudience` is a list of space-separated strings. If set, the app will only accept tokens with an audience that matches one of the values in this list. It is highly recommended to set this value to make sure the correct tokens are used for the auto login.
+<4> Set to `@@{vhost.audience}`: the accepted audiences are those the virtual host declares, see <<#tokens-through-xp, tokens through XP>>. A space-separated list of audiences is *deprecated*: it still works, with a warning in the log, and the placeholder will become the default. A token must name one of the listed audiences; a token that names none at all is refused.
+<5> When `true`, also apply <<#groups-from-claim,groups from claim>> sync during Bearer autoLogin. The claim is resolved against the raw JWT payload (no userinfo endpoint is called).
+<6> The issuers (`iss`) a token may name, compared as written. With `+allowedAudience=@@{vhost.audience}+` it defaults to the provider's `issuer`, so a token signed with the provider's keys for another tenant is refused; list the issuers here when the provider's access tokens name another one than its `issuer`. With an audience list the issuer is checked only when this is set.
+
+[#tokens-through-xp]
+=== Tokens through XP
+
+With `autoLogin.allowedAudience=@@{vhost.audience}`, XP decides what a verified token may do here, by the same rules as for its own tokens. This needs XP 8.2 or later: an older XP declares no audiences, so in this mode it accepts no upstream token at all. The virtual host that receives the token accepts the audiences it declares in `com.enonic.xp.web.vhost.cfg` (`+mapping.<name>.audience+`), its own URL, and a URL under it that the request is at or below - the endpoint a client names when it asks for a token for what it calls; a token for any other audience is refused, and no user is created or changed. The token must also name an <<#autologin, allowed issuer>>, the provider's own unless others are listed. XP's issuer name, which XP's own tokens may carry, is not an audience for an upstream token. The token's scopes take effect in the APIs that accept scopes: such an API refuses a token that carries none of the scopes it accepts, a token without scopes included. XP's management APIs accept XP's own scopes, such as `+read:repo+` or `+admin+`; an application's API accepts the scopes its descriptor lists, XP's or an application's (`+<application>:<name>+`). For that, the provider must issue the scopes under those ids. Everywhere else XP leaves the scopes alone: the request runs with the user's memberships, and a controller checks a scope itself, with `authLib.hasScope`.
+
+The placeholder cannot be combined with an audience list.
+
+.Accepting tokens issued for an API
+[source,properties]
+----
+# com.enonic.app.entraidprovider.cfg
+idprovider.myoidcprovider.autoLogin.allowedAudience=@@{vhost.audience}
+----
+
+[source,properties]
+----
+# com.enonic.xp.web.vhost.cfg
+mapping.api.host = api.example.com
+mapping.api.source = /
+mapping.api.target = /
+mapping.api.idProvider.myoidcprovider = default
+mapping.api.idProvider.myoidcprovider.flows = autologin
+mapping.api.audience = https://service.example.com/api
+----
+
+The audience of an ID token is the client id; the audience of an access token is the API it was issued for. Declare on the host the one for the kind of token it receives.
+
+[#clients]
+== Clients for XP's tokens
+
+XP 8.2 and later issues its own access tokens to command-line tools and other clients of this ID provider's users, after the user approves on XP's consent page. This app has no consent page of its own: XP shows the one of the `system` ID provider, which must be enabled on the virtual host that serves the `device` or `code` flow. What a client may ask for are XP's scopes and those the installed applications define in their application descriptors, as far as an API where the token will be used accepts them. Who a client is, is registered with the ID provider in XP. The configuration can declare clients, and the app registers them when it starts, with `autoinit=true`: a client is created if missing and brought up to date if present, and clients declared elsewhere are left alone. See https://developer.enonic.com/docs/platform/stable/security/access-tokens[access tokens] in the platform documentation for what scopes and clients are.
+
+.com.enonic.app.entraidprovider.cfg
+[source,properties]
+----
+client.0.id=(string, required) // <1>
+client.0.displayName=(string, optional)
+client.0.uri=(string, optional) // <2>
+client.0.logoUri=(string, optional)
+client.0.policyUri=(string, optional)
+client.0.tosUri=(string, optional)
+client.0.grantTypes=(space-separated, optional) // <3>
+client.0.redirectUris=(space-separated, optional) // <4>
+client.0.scope=(space-separated scope ids, optional) // <5>
+client.0.resource=(space-separated, optional)
+client.0.grantTtl=(ISO 8601 duration, optional) // <6>
+client.0.enabled=(true|false, optional, defaults to true)
+----
+
+<1> The client id, as the client sends it in `+client_id+`.
+<2> The client's website, logo, privacy policy and terms of service, linked from the consent page.
+<3> The flows the client may use: `+urn:ietf:params:oauth:grant-type:device_code+`, `+authorization_code+`, `+refresh_token+`. A flow not listed is refused to it.
+<4> The redirect URIs the client may be sent an authorization code to, matched exactly. Loopback addresses need no registration.
+<5> The most scopes and audiences the client may ask for, and what it gets when it names none. Omit for any.
+<6> How long a grant to the client lives, such as `P30D`. Omit for XP's default.
+
+TIP: For more clients, iterate the counter (`client.1.id`, ...). A client that registers itself, as MCP clients do, needs no entry here.
+
+XP refuses a client it does not know, so a client that does not register itself needs an entry. The Enonic CLI is the exception: XP knows `enonic-cli` for every ID provider, with device login (`enonic login`), the authorization code flow with a loopback redirect (`enonic login --browser`) and refresh tokens. An entry for `enonic-cli` overrides XP's, for instance to cap its scopes or set a grant lifetime; list the flows it may use in `grantTypes`, as an entry replaces XP's grants too. XP's is a default client; where XP's `system.properties` sets `xp.defaultCliClient = false` there is none, and the CLI logs in only on an ID provider with such an entry:
+
+[source,properties]
+----
+client.0.id=enonic-cli
+client.0.displayName=Enonic CLI
+client.0.grantTypes=urn:ietf:params:oauth:grant-type:device_code authorization_code refresh_token
+client.0.grantTtl=P7D
+----
 
 == endSession
 
@@ -166,20 +286,27 @@ OpenID Connect Front-Channel Logout is optional and might not be supported by yo
 There might also be another custom endpoint available that achieves the same purpose.
 The ID Provider Configuration schema tries to be dynamic enough to handle all cases.
 
+When `oidcWellKnownEndpoint` is configured and the well-known configuration contains an `end_session_endpoint`, the application will automatically use it — no explicit `endSession.url` configuration is needed.
+
 .com.enonic.app.entraidprovider.cfg
 [source,properties]
 ----
 # EndSession
-endSession.url=(string, required) // <1>
+endSession.url=(string) // <1>
 endSession.idTokenHintKey=(string) // <2>
 endSession.postLogoutRedirectUriKey=(string) // <3>
 endSession.additionalParameters.[0..N].key=(string)
 endSession.additionalParameters.[0..N].value=(string)
 ----
 
-<1> `url`: should contain the value of `end_session_endpoint` in Entra admin center.
+<1> `url`: should contain the value of `end_session_endpoint` in Entra admin center. Required unless `oidcWellKnownEndpoint` is set and the well-known configuration includes `end_session_endpoint`.
 <2> `idTokenHintKey` should optionally set the `id_token_hint` for Entra admin center.
 <3> `postLogoutRedirectUriKey` optionally set the `post_logout_redirect_uri` in your Entra admin center.
+
+=== Example values
+
+* End Session URL: https://login.microsoftonline.com/common/oauth2/v2.0/logout
+* Post Logout Redirect URI parameter name: `post_logout_redirect_uri`
 
 == User Events
 
@@ -195,6 +322,7 @@ userEventMode=(off|local|distributed, optional, defaults to "local")  // <2>
 By default, the application name is used as the prefix. For instance, the login event will look like `<userEventPrefix>.user.login`. To listen for this event, use `custom.<userEventPrefix>.user.login`.
 <2> `userEventMode` allows you to disable user events or specify whether they should be distributed in the cluster or locally.
 
+[#graph-api-groups]
 == Fetch groups from Microsoft Graph API
 
 .com.enonic.app.entraidprovider.cfg
@@ -282,6 +410,20 @@ idprovider.<name>.jwksUri=(string)
 # Rules
 idprovider.<name>.rules.allowedTenants=(space separated strings, or * for all)
 
+# Clients for XP's tokens, see <<#clients, above>>
+idprovider.<name>.client.<n>.id=(string)
+idprovider.<name>.client.<n>.displayName=(string)
+idprovider.<name>.client.<n>.uri=(string)
+idprovider.<name>.client.<n>.logoUri=(string)
+idprovider.<name>.client.<n>.policyUri=(string)
+idprovider.<name>.client.<n>.tosUri=(string)
+idprovider.<name>.client.<n>.grantTypes=(space separated)
+idprovider.<name>.client.<n>.redirectUris=(space separated)
+idprovider.<name>.client.<n>.scope=(space separated scope ids)
+idprovider.<name>.client.<n>.resource=(space separated)
+idprovider.<name>.client.<n>.grantTtl=(ISO 8601 duration)
+idprovider.<name>.client.<n>.enabled=(true|false)
+
 # User mappings
 idprovider.<name>.useUserinfo=(true|false)
 idprovider.<name>.claimUsername=(string)
@@ -289,6 +431,12 @@ idprovider.<name>.scopes=(space separated strings, defaults to "profile email")
 idprovider.<name>.mappings.displayName=(string, required, defaults to @@{userinfo.preferred_username})
 idprovider.<name>.mappings.email=(string, required, defaults to @@{userinfo.email})
 idprovider.<name>.defaultGroups=(space separated group keys)
+
+# Groups from claim
+idprovider.<name>.groups.claim=(string)
+idprovider.<name>.groups.mapping.0.value=(string, required)
+idprovider.<name>.groups.mapping.0.group=(string, required)
+idprovider.<name>.groups.syncMode=(add|sync, defaults to "add")
 
 # Additional Endpoints
 idprovider.<name>.additionalEndpoints.0.name=(string, required)
@@ -299,13 +447,14 @@ idprovider.<name>.autoLogin.createUser=(true|false)
 idprovider.<name>.autoLogin.createSession=(true|false)
 idprovider.<name>.autoLogin.wsHeader=(false|true)
 idprovider.<name>.autoLogin.allowedAudience=(space separated strings)
+idprovider.<name>.autoLogin.applyGroups=(true|false, defaults to false)
 
 # User Events
 idprovider.<name>.userEventPrefix=(string, defaults to the current application name)
 idprovider.<name>.userEventMode=(off|local|distributed, defaults to 'local')
 
 # EndSession
-idprovider.<name>.endSession.url=(string, required)
+idprovider.<name>.endSession.url=(string)
 idprovider.<name>.endSession.idTokenHintKey=(string)
 idprovider.<name>.endSession.postLogoutRedirectUriKey=(string)
 idprovider.<name>.endSession.additionalParameters.0.key=(string, required)

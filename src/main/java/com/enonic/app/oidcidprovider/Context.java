@@ -1,5 +1,6 @@
 package com.enonic.app.oidcidprovider;
 
+import java.util.HashMap;
 import java.util.Map;
 
 public class Context
@@ -53,16 +54,26 @@ public class Context
         return codeVerifier;
     }
 
-    public Map<String, String> asMap()
+    /**
+     * The context as a plain map that may be stored and shared, with room for more entries. A
+     * missing value, such as the verifier when PKCE is off, is kept as null.
+     */
+    public Map<String, Object> asMap()
     {
-        return Map.of( "state", state, "nonce", nonce, "redirectUri", redirectUri, "originalUrl", originalUrl, "codeVerifier",
-                       codeVerifier );
+        final Map<String, Object> map = new HashMap<>();
+        map.put( "state", state );
+        map.put( "nonce", nonce );
+        map.put( "redirectUri", redirectUri );
+        map.put( "originalUrl", originalUrl );
+        map.put( "codeVerifier", codeVerifier );
+        return map;
     }
 
-    public static Context fromMap( final Map<String, String> map )
+    public static Context fromMap( final Map<String, ?> map )
     {
-        return Context.create().state( map.get( "state" ) ).nonce( map.get( "nonce" ) ).redirectUri( map.get( "redirectUri" ) ).originalUrl(
-            map.get( "originalUrl" ) ).codeVerifier( map.get( "codeVerifier" ) ).build();
+        return Context.create().state( (String) map.get( "state" ) ).nonce( (String) map.get( "nonce" ) ).redirectUri(
+            (String) map.get( "redirectUri" ) ).originalUrl( (String) map.get( "originalUrl" ) ).codeVerifier(
+            (String) map.get( "codeVerifier" ) ).build();
     }
 
     public static final class Builder

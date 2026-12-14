@@ -1,7 +1,7 @@
 plugins {
     id 'jacoco'
     id 'maven-publish'
-    id 'com.enonic.defaults' version '2.1.6'
+    id 'com.enonic.defaults' version '2.1.7'
     id 'com.enonic.xp.app'
 }
 
@@ -15,13 +15,14 @@ dependencies {
     include xplibs.portal
     include xplibs.cluster
     include xplibs.event
-    include "com.enonic.lib:lib-http-client:4.0.0"
 
-    include 'com.auth0:java-jwt:4.5.0'
-    include 'com.auth0:jwks-rsa:0.23.0'
+    include libs.lib.httpclient
+    include libs.java.jwt
+    include libs.jwks.rsa
+    include libs.jackson.databind
 
-    testImplementation "com.enonic.xp:testing:${xpVersion}"
-    testImplementation(platform('org.junit:junit-bom:5.13.4'))
+    testImplementation "com.enonic.xp:testing:${xplibs.versions.xp.get()}"
+    testImplementation( platform( libs.junit.bom ) )
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
@@ -33,8 +34,10 @@ repositories {
 
 test {
     useJUnitPlatform()
-    systemProperty 'java.awt.headless', 'true'
-    jvmArgs '-XX:TieredStopAtLevel=1'
+}
+
+xp {
+    scriptEngines = ['Nashorn', 'GraalJS']
 }
 
 jacocoTestReport {

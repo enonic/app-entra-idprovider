@@ -1,6 +1,21 @@
 = Release notes
 :imagesdir: media/
 
+== Version 4.1
+
+Synced with OIDC ID Provider 5.1. Requires XP 8.2.
+
+What's new:
+
+- Group membership from the `groups` claim with configurable mapping and sync mode, see <<config#groups-from-claim,Groups from claim>>. The existing Microsoft Graph API group sync (`createAndUpdateGroupsOnLoginFromGraphApi`) is still available, see <<config#graph-api-groups,Fetch groups from Microsoft Graph API>>.
+- Device login (RFC 8628) for CLIs and other browserless clients, served by XP core, see <<usage#device-login,Device login>>.
+- Clients for XP's own access tokens are declared in the app configuration, see <<config#clients,Clients for XP's tokens>>.
+- Bearer token auto login hardened: the token's issuer is checked, the audience can be taken from the vhost, a token without audience or with a failing userinfo call is refused.
+- ID provider flows declared on the vhost are followed on custom endpoints.
+- Logging in from several browser tabs at once no longer fails with 409 Conflict.
+- Secrets and tokens are redacted from debug logs.
+- GraalJS compatibility.
+
 == Version 4.0
 
 Upgraded to XP8.
