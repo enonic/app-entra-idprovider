@@ -11,6 +11,7 @@ import com.auth0.jwt.interfaces.DecodedJWT;
 
 import com.enonic.app.oidcidprovider.jwt.JwtUtil;
 import com.enonic.app.oidcidprovider.jwt.RSAAlgorithmProvider;
+import com.enonic.app.oidcidprovider.jwt.TenantIssuer;
 import com.enonic.app.oidcidprovider.mapper.MapMapper;
 import com.enonic.xp.script.bean.BeanContext;
 import com.enonic.xp.script.bean.ScriptBean;
@@ -32,6 +33,16 @@ public class JwtHandler
     public MapSerializable validateTokenAndGetPayload( final String jwtToken, final String idProviderName, final List<String> allowedAudience,
                                                        final List<String> allowedIssuer )
     {
+        return validateTokenAndGetPayload( jwtToken, idProviderName, allowedAudience, allowedIssuer, List.of() );
+    }
+
+    /**
+     * An allowed issuer may be a multi-tenant template naming {@code {tenantid}}: it is filled in with the token's {@code tid}
+     * when that tenant is one of {@code allowedTenants}.
+     */
+    public MapSerializable validateTokenAndGetPayload( final String jwtToken, final String idProviderName, final List<String> allowedAudience,
+                                                       final List<String> allowedIssuer, final List<String> allowedTenants )
+    {
         if ( jwtToken == null )
         {
             return null;
@@ -48,7 +59,10 @@ public class JwtHandler
                 return null;
             }
 
-            if ( !allowedIssuer.isEmpty() && ( decodedJwt.getIssuer() == null || !allowedIssuer.contains( decodedJwt.getIssuer() ) ) )
+            final String tid = decodedJwt.getClaim( "tid" ).asString();
+            if ( !allowedIssuer.isEmpty() && ( decodedJwt.getIssuer() == null || allowedIssuer.stream()
+                .map( issuer -> TenantIssuer.resolve( issuer, tid, allowedTenants ) )
+                .noneMatch( decodedJwt.getIssuer()::equals ) ) )
             {
                 LOG.debug( "Invalid issuer: {}", decodedJwt.getIssuer() );
                 return null;

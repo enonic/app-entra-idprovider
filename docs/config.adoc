@@ -210,7 +210,7 @@ autoLogin.allowedIssuer=(space separated strings) // <6>
 <3> ID provider will look for a token in the Sec-WebSocket-Protocol header.
 <4> The audiences (`aud`) a token may name. A token must name one of the listed audiences; a token that names none at all is refused. When empty, the audience is not checked.
 <5> When `true`, also apply <<#groups-from-claim,groups from claim>> sync during Bearer autoLogin. The claim is resolved against the raw JWT payload (no userinfo endpoint is called).
-<6> The issuers (`iss`) a token may name, compared as written. When empty, the issuer is not checked. The signature only says the token was signed with the provider's keys, and Microsoft signs for every tenant with the same keys, so list your tenant's issuers here.
+<6> The issuers (`iss`) a token may name, compared as written. When empty, the issuer is not checked. The signature only says the token was signed with the provider's keys, and Microsoft signs for every tenant with the same keys, so list your tenant's issuers here. An issuer containing `+{tenantid}+`, such as `+https://login.microsoftonline.com/{tenantid}/v2.0+` for the multi-tenant endpoints (`organizations`, `common`), is filled in with the token's `tid` claim when that tenant is listed in `rules.allowedTenants`; a token of any other tenant is refused.
 
 == endSession
 

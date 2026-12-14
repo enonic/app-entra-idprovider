@@ -103,8 +103,13 @@ public class JwtHandlerTest
 
     private static String token( final KeyPair keys, final String issuer, final String... audience )
     {
+        return tenantToken( keys, issuer, null, audience );
+    }
+
+    private static String tenantToken( final KeyPair keys, final String issuer, final String tid, final String... audience )
+    {
         final JWTCreator.Builder builder =
-            JWT.create().withKeyId( "key1" ).withIssuer( issuer ).withSubject( "alice" ).withExpiresAt( Instant.now().plusSeconds( 300 ) );
+            JWT.create().withClaim( "tid", tid ).withKeyId( "key1" ).withIssuer( issuer ).withSubject( "alice" ).withExpiresAt( Instant.now().plusSeconds( 300 ) );
         if ( audience.length > 0 )
         {
             builder.withAudience( audience );
@@ -173,5 +178,47 @@ public class JwtHandlerTest
     public void aTokenSignedWithOtherKeysIsRefusedWhateverItsIssuer()
     {
         assertNull( handler.validateTokenAndGetPayload( token( otherKeys, ISSUER ), ID_PROVIDER, List.of(), List.of( ISSUER ) ) );
+    }
+
+    private static final String ISSUER_TEMPLATE = "https://login.microsoftonline.com/{tenantid}/v2.0";
+
+    private static final String TENANT = "11111111-2222-3333-4444-555555555555";
+
+    private static final String TENANT_ISSUER = "https://login.microsoftonline.com/" + TENANT + "/v2.0";
+
+    @Test
+    public void aTemplateIssuerIsFilledInWithAnAllowedTenant()
+    {
+        final String tokenOfTenant = tenantToken( providerKeys, TENANT_ISSUER, TENANT );
+
+        assertNotNull( handler.validateTokenAndGetPayload( tokenOfTenant, ID_PROVIDER, List.of(), List.of( ISSUER_TEMPLATE ), List.of( TENANT ) ) );
+        assertNotNull( handler.validateTokenAndGetPayload( tokenOfTenant, ID_PROVIDER, List.of(), List.of( ISSUER_TEMPLATE ), List.of( "*" ) ) );
+    }
+
+    @Test
+    public void aTemplateIssuerRefusesATenantThatIsNotAllowed()
+    {
+        final String tokenOfTenant = tenantToken( providerKeys, TENANT_ISSUER, TENANT );
+
+        assertNull( handler.validateTokenAndGetPayload( tokenOfTenant, ID_PROVIDER, List.of(), List.of( ISSUER_TEMPLATE ), List.of( "other" ) ) );
+        // no tenants listed allows none
+        assertNull( handler.validateTokenAndGetPayload( tokenOfTenant, ID_PROVIDER, List.of(), List.of( ISSUER_TEMPLATE ), List.of() ) );
+        assertNull( handler.validateTokenAndGetPayload( tokenOfTenant, ID_PROVIDER, List.of(), List.of( ISSUER_TEMPLATE ) ) );
+    }
+
+    @Test
+    public void aTemplateIssuerMustMatchTheTokensOwnTenant()
+    {
+        // an allowed tenant in tid does not let a token name another tenant's issuer
+        final String mismatched = tenantToken( providerKeys, "https://login.microsoftonline.com/other/v2.0", TENANT );
+        assertNull( handler.validateTokenAndGetPayload( mismatched, ID_PROVIDER, List.of(), List.of( ISSUER_TEMPLATE ), List.of( "*" ) ) );
+
+        // a token without tid cannot fill in the template
+        final String noTid = token( providerKeys, TENANT_ISSUER );
+        assertNull( handler.validateTokenAndGetPayload( noTid, ID_PROVIDER, List.of(), List.of( ISSUER_TEMPLATE ), List.of( "*" ) ) );
+
+        // nor does a token naming the template literally pass
+        final String literal = tenantToken( providerKeys, ISSUER_TEMPLATE, TENANT );
+        assertNull( handler.validateTokenAndGetPayload( literal, ID_PROVIDER, List.of(), List.of( ISSUER_TEMPLATE ), List.of( "*" ) ) );
     }
 }
