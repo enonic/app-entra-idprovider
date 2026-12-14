@@ -6,7 +6,6 @@ const portalLib = require('/lib/xp/portal');
 const preconditions = require('/lib/preconditions');
 const oidcLib = require('./oidc');
 const groupSync = require('./groupSync');
-const accessTokenLib = require('./accessToken');
 const eventLib = require('/lib/xp/event');
 const groupLib = require("/lib/group");
 
@@ -118,13 +117,6 @@ function doLogin(idProviderConfig, userName, isAutoLogin, tokenClaims) {
 
     if (isAutoLogin) {
         loginParams.scope = idProviderConfig.autoLogin.createSession ? 'SESSION' : 'REQUEST';
-        if (idProviderConfig.autoLogin.audienceFromVhost) {
-            // allowedAudience=@@{vhost.audience}: the bearer token is verified, and XP is handed what
-            // it says, so the login is accepted only where the vhost declares the token's audience,
-            // is restricted to the roles the ID provider's scopes imply, and carries the
-            // token as request.accessToken.
-            loginParams.accessToken = accessTokenLib.accessTokenFromClaims(tokenClaims);
-        }
     }
 
     //Logs in the user

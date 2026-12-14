@@ -4,7 +4,6 @@ const wellKnownService = require('/lib/configFile/wellKnownService');
 const END_SESSION_ADDITIONAL_PARAMETERS_PATTERN = '^idprovider\.[a-zA-Z0-9_-]+\.endSession\.additionalParameters\.(\\d+)\.(key|value)$';
 const ADDITIONAL_ENDPOINTS = "^idprovider\.[a-zA-Z0-9_-]+\.additionalEndpoints\.(\\d+)\.(name|url)$";
 const GROUPS_MAPPING_PATTERN = '^idprovider\.[a-zA-Z0-9_-]+\.groups\.mapping\.(\\d+)\.(value|group)$';
-const CLIENT_PATTERN = '^idprovider\.[a-zA-Z0-9_-]+\.client\.(\\d+)\.(id|displayName|uri|logoUri|policyUri|tosUri|grantTypes|redirectUris|scope|resource|grantTtl|enabled)$';
 const GROUP_FILTER =
     /^idprovider\.[a-zA-Z0-9_-]+\.groupFilter\.(\d+)\.(groupProperty|regexp|and)$/;
 
@@ -61,12 +60,10 @@ exports.getIdProviderConfig = function (idProviderName) {
             createSession: rawIdProviderConfig[`${idProviderKeyBase}.autoLogin.createSession`] === 'true' || false,
             wsHeader: rawIdProviderConfig[`${idProviderKeyBase}.autoLogin.wsHeader`] === 'true' || false,
             allowedAudience: parseStringArray(rawIdProviderConfig[`${idProviderKeyBase}.autoLogin.allowedAudience`]),
-            audienceFromVhost: false,
             allowedIssuer: parseStringArray(rawIdProviderConfig[`${idProviderKeyBase}.autoLogin.allowedIssuer`]),
             applyGroups: rawIdProviderConfig[`${idProviderKeyBase}.autoLogin.applyGroups`] === 'true' || false,
         },
         groups: parseGroups(rawIdProviderConfig, idProviderKeyBase, idProviderName),
-        clients: parseClients(rawIdProviderConfig, idProviderKeyBase, idProviderName),
         userEventPrefix: rawIdProviderConfig[`${idProviderKeyBase}.userEventPrefix`] || app.name,
         userEventMode: rawIdProviderConfig[`${idProviderKeyBase}.userEventMode`] || 'local',
         createAndUpdateGroupsOnLoginFromGraphApi: rawIdProviderConfig[`${idProviderKeyBase}.createAndUpdateGroupsOnLoginFromGraphApi`] ===
@@ -164,50 +161,9 @@ function validate(config, idProviderName) {
     }
 
     checkArrayConfig(config.additionalEndpoints, 'additionalEndpoints', idProviderName);
-    resolveAllowedAudience(config.autoLogin, idProviderName);
-    resolveAllowedIssuer(config, idProviderName);
     if (config.endSession) {
         required(config.endSession.url, 'endSession.url', idProviderName);
         checkArrayConfig(config.endSession.additionalParameters, 'endSession.additionalParameters', idProviderName);
-    }
-}
-
-const VHOST_AUDIENCE = '@@{vhost.audience}';
-
-/**
- * `autoLogin.allowedAudience` is either the app's own list of accepted audiences, checked before
- * the token is verified (deprecated: the check is XP's now), or the placeholder `@@{vhost.audience}` alone: the audiences are then
- * whatever the virtual host declares, and the token is handed to XP with the login so XP checks
- * its audience against the host, maps its scopes to roles and exposes it as request.accessToken.
- * The two cannot be combined; a list naming the placeholder next to audiences is refused.
- */
-function resolveAllowedAudience(autoLogin, idProviderName) {
-    const fromVhost = autoLogin.allowedAudience.indexOf(VHOST_AUDIENCE) >= 0;
-    if (!fromVhost) {
-        if (autoLogin.allowedAudience.length > 0) {
-            log.warning(`ID Provider '${idProviderName}': 'autoLogin.allowedAudience' as a list of audiences is deprecated. ` +
-                        `Set it to '${VHOST_AUDIENCE}' and declare the audience on the virtual host (mapping.<name>.audience).`);
-        }
-        return;
-    }
-    if (autoLogin.allowedAudience.length !== 1) {
-        throw `Invalid configuration of 'autoLogin.allowedAudience' for ID Provider '${idProviderName}': ` +
-              `'${VHOST_AUDIENCE}' cannot be combined with an audience list.`;
-    }
-    autoLogin.allowedAudience = [];
-    autoLogin.audienceFromVhost = true;
-}
-
-/**
- * `autoLogin.allowedIssuer` lists the issuers (`iss`) a bearer token may name. With
- * `allowedAudience=@@{vhost.audience}` it defaults to the provider's own issuer: the signature only
- * says the token was signed with the provider's keys, and some providers sign for many tenants
- * with the same keys. With an audience list (deprecated) it stays empty unless set, and the issuer
- * is not checked, as before.
- */
-function resolveAllowedIssuer(config, idProviderName) {
-    if (config.autoLogin.allowedIssuer.length === 0 && config.autoLogin.audienceFromVhost) {
-        config.autoLogin.allowedIssuer = [checkConfig(config, 'issuer', idProviderName)];
     }
 }
 
@@ -255,35 +211,6 @@ function parseGroups(rawConfig, idProviderKeyBase, idProviderName) {
         syncMode: syncMode,
         mapping: mapping,
     };
-}
-
-// The clients XP registers with the ID provider for its own tokens: who a client is and what it
-// may ask for. Lists are space-separated, like the other lists in this file.
-function parseClients(rawConfig, idProviderKeyBase, idProviderName) {
-    return extractPropertiesToArray(rawConfig, `${idProviderKeyBase}.client.`, CLIENT_PATTERN)
-        .filter(entry => {
-            if (!entry || !entry.id) {
-                if (entry) {
-                    log.warning(`Ignoring client entry without 'id' for ID Provider '${idProviderName}'.`);
-                }
-                return false;
-            }
-            return true;
-        })
-        .map(entry => ({
-            id: entry.id,
-            displayName: entry.displayName || null,
-            uri: entry.uri || null,
-            logoUri: entry.logoUri || null,
-            policyUri: entry.policyUri || null,
-            tosUri: entry.tosUri || null,
-            grantTypes: parseStringArray(entry.grantTypes),
-            redirectUris: parseStringArray(entry.redirectUris),
-            scope: parseStringArray(entry.scope),
-            resource: parseStringArray(entry.resource),
-            grantTtl: entry.grantTtl || null,
-            enabled: entry.enabled !== 'false',
-        }));
 }
 
 function extractPropertiesToArray(rawConfig, basePropertyPath, propertyPattern) {
