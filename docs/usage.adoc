@@ -70,6 +70,37 @@ mapping.example.idProvider.myentraprovider = default
 
 NOTE: `myentraprovider` in the example above must match the name you used in the ID provider configuration.
 
+[#device-login]
+=== Device login for CLIs and other browserless clients
+
+Enonic XP serves the OAuth device authorization flow (RFC 8628) for this ID provider's users: a client asks XP for a code, the user signs in through this ID provider as usual and approves the code on a verification page, and XP issues its own access and refresh tokens. The page the user sees is the `system` ID provider's, so that ID provider must be enabled on the host too; everything else is XP's, configured per virtual host in `com.enonic.xp.web.vhost.cfg`. See https://developer.enonic.com/docs/platform/stable/security/access-tokens[access tokens and device login] in the XP documentation.
+
+Enable the `device`, `code` and `register` flows on the host where users approve, and `autologin` with an `audience` on the host where the tokens are used. What a client may ask for are the scopes that the APIs accept on the hosts that take the token's audience: XP's own, such as `+read+` or `+admin+`, and those the applications define. An API that accepts scopes refuses a token that carries none of them. Clients are declared in this app's configuration, see <<config#clients, clients>>. Outside those APIs the token carries the user's full memberships.
+
+.Example: approve on the admin host, use on the API host
+[source,properties]
+----
+mapping.admin.host = xp.example.com
+mapping.admin.source = /
+mapping.admin.target = /admin
+mapping.admin.idProvider.myoidcprovider = default
+mapping.admin.idProvider.myoidcprovider.flows = login,logout,device,code,register
+# The consent page is the system ID provider's; its flow list keeps its own login off this host
+mapping.admin.idProvider.system = enabled
+mapping.admin.idProvider.system.flows = consent
+
+mapping.api.host = api.example.com
+mapping.api.source = /
+mapping.api.target = /
+mapping.api.idProvider.myoidcprovider = default
+mapping.api.idProvider.myoidcprovider.flows = autologin
+mapping.api.audience = api
+----
+
+A client obtains its code at `+https://xp.example.com/_/idprovider/myoidcprovider/device/code+` and its tokens at `+.../token+`.
+
+Bearer tokens of your OpenID provider keep working through autologin. With `autoLogin.allowedAudience=@@{vhost.audience}` the host's audience and the scopes its APIs accept apply to them too, see <<config#tokens-through-xp, tokens through XP>>.
+
 == Redirect/Callback URI
 
 Finally, if you want to use form-based authenticated (aka Authorization Code Flow), End-Users will be redirected back to your Enonic endpoint from the authorization server. For security reasons you will need to register this URL in the configuration of your OIDC providers Client/Application.

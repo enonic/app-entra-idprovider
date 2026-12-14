@@ -5,6 +5,8 @@ const commonLib = require('/lib/xp/common');
 const portalLib = require('/lib/xp/portal');
 const preconditions = require('/lib/preconditions');
 const oidcLib = require('./oidc');
+const groupSync = require('./groupSync');
+const accessTokenLib = require('./accessToken');
 const eventLib = require('/lib/xp/event');
 const groupLib = require("/lib/group");
 
@@ -22,7 +24,7 @@ function login(token, tokenClaims, isAutoLogin) {
     if (!user) {
         if (!isAutoLogin || idProviderConfig.autoLogin.createUser) {
             if (isAutoLogin) {
-                claims = resolveClaims(idProviderConfig, token, tokenClaims);
+                claims = resolveClaims(idProviderConfig, token, tokenClaims, true);
             }
             doCreateUser(idProviderConfig, claims, userName, isAutoLogin);
             wasUserCreated = true;
@@ -53,7 +55,9 @@ function login(token, tokenClaims, isAutoLogin) {
     }
     
 
-    return doLogin(idProviderConfig, userName, isAutoLogin);
+    syncGroups(idProviderConfig, principalKey, claims, tokenClaims, isAutoLogin);
+
+    return doLogin(idProviderConfig, userName, isAutoLogin, tokenClaims);
 }
 
 function getClaim(claims, claimKey) {
@@ -102,7 +106,7 @@ function saveClaims(claims, principalKey) {
     log.debug(`Modified profile of [${principalKey}]: ${JSON.stringify(profile)}`);
 }
 
-function doLogin(idProviderConfig, userName, isAutoLogin) {
+function doLogin(idProviderConfig, userName, isAutoLogin, tokenClaims) {
     const idProviderKey = idProviderConfig._idProviderName;
     const principalKey = `user:${idProviderKey}:${userName}`;
 
@@ -114,6 +118,13 @@ function doLogin(idProviderConfig, userName, isAutoLogin) {
 
     if (isAutoLogin) {
         loginParams.scope = idProviderConfig.autoLogin.createSession ? 'SESSION' : 'REQUEST';
+        if (idProviderConfig.autoLogin.audienceFromVhost) {
+            // allowedAudience=@@{vhost.audience}: the bearer token is verified, and XP is handed what
+            // it says, so the login is accepted only where the vhost declares the token's audience,
+            // is restricted to the roles the ID provider's scopes imply, and carries the
+            // token as request.accessToken.
+            loginParams.accessToken = accessTokenLib.accessTokenFromClaims(tokenClaims);
+        }
     }
 
     //Logs in the user
@@ -166,7 +177,11 @@ function doCreateUser(idProviderConfig, claims, userName, isAutoLogin) {
 
         sendUserEvent(idProviderConfig, 'create', user);
     } catch (e) {
-        if (`${e}`.startsWith('com.enonic.xp.security.PrincipalAlreadyExistsException')) {
+        const errorMsg = `${e}`;
+        const alreadyExists =
+            errorMsg.startsWith('com.enonic.xp.security.PrincipalAlreadyExistsException') ||
+            errorMsg.indexOf('already exists in id provider') !== -1;
+        if (alreadyExists) {
             const principalKey = `user:${idProviderConfig._idProviderName}:${userName}`
             user = contextLib.runAsSu(() => authLib.getPrincipal(principalKey));
         } else {
@@ -184,18 +199,38 @@ function doCreateUser(idProviderConfig, claims, userName, isAutoLogin) {
     }
 }
 
-function resolveClaims(idProviderConfig, accessToken, tokenClaims) {
+function syncGroups(idProviderConfig, principalKey, claims, tokenClaims, isAutoLogin) {
+    if (!idProviderConfig.groups) {
+        return;
+    }
+
+    let groupClaims;
+    if (isAutoLogin) {
+        if (!idProviderConfig.autoLogin.applyGroups) {
+            return;
+        }
+        // During autoLogin the raw JWT payload is the only source; no userinfo fetch.
+        groupClaims = { userinfo: tokenClaims };
+    } else {
+        groupClaims = claims;
+    }
+
+    const desired = groupSync.resolveGroupKeysFromClaims(idProviderConfig, groupClaims);
+    contextLib.runAsSu(() => groupSync.applyGroups(idProviderConfig, principalKey, desired));
+}
+
+function resolveClaims(idProviderConfig, accessToken, tokenClaims, isAutoLogin) {
     const claims = {
         userinfo: tokenClaims
     };
 
     if (idProviderConfig.userinfoUrl && idProviderConfig.useUserinfo) {
-        const userinfoClaims = oidcLib.requestOAuth2({
-            url: idProviderConfig.userinfoUrl,
-            accessToken: accessToken,
-        });
+        const userinfoClaims = requestUserinfo(idProviderConfig, accessToken, isAutoLogin);
 
         if (tokenClaims.sub !== userinfoClaims.sub) {
+            if (isAutoLogin) {
+                throwAutoLoginFailedError(`Auto login failed. Invalid sub in user info : ${userinfoClaims.sub}`);
+            }
             throw `Invalid sub in user info : ${userinfoClaims.sub}`;
         }
 
@@ -212,6 +247,29 @@ function resolveClaims(idProviderConfig, accessToken, tokenClaims) {
     });
 
     return claims;
+}
+
+function requestUserinfo(idProviderConfig, accessToken, isAutoLogin) {
+    const params = {
+        url: idProviderConfig.userinfoUrl,
+        accessToken: accessToken,
+    };
+    if (!isAutoLogin) {
+        return oidcLib.requestOAuth2(params);
+    }
+
+    // A bearer token the provider does not accept at its userinfo endpoint (an access token issued
+    // without the openid scope, say) refuses the auto login instead of failing the request.
+    let userinfoClaims;
+    try {
+        userinfoClaims = oidcLib.requestOAuth2(params);
+    } catch (e) {
+        throwAutoLoginFailedError(`Auto login failed. User info request failed: ${e}`);
+    }
+    if (userinfoClaims == null || typeof userinfoClaims !== 'object') {
+        throwAutoLoginFailedError('Auto login failed. User info response is not an object');
+    }
+    return userinfoClaims;
 }
 
 function throwAutoLoginFailedError(message) {

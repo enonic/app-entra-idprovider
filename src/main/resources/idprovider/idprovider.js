@@ -1,6 +1,7 @@
 const configLib = require('/lib/config');
 const oidcLib = require('/lib/oidc');
 const loginLib = require('/lib/login');
+const accessTokenLib = require('/lib/accessToken');
 const requestLib = require('/lib/request');
 const preconditions = require('/lib/preconditions');
 const authLib = require('/lib/xp/auth');
@@ -201,17 +202,27 @@ function generateRedirectUrl() {
 
 
 exports.handle401 = redirectToAuthorizationEndpoint;
-exports.get = handleAuthenticationResponse;
+
+exports.GET = function (req) {
+    // The authorization-code callback only completes interactive login, so it follows the vhost's
+    // login flow.
+    const flows = req.idProviderSettings ? req.idProviderSettings.flows : [];
+    if (flows.length > 0 && flows.indexOf('login') < 0) {
+        return {status: 403};
+    }
+    return handleAuthenticationResponse(req);
+};
+
 exports.logout = logout;
 
 exports.autoLogin = function (req) {
     const idProviderConfig = configLib.getIdProviderConfig();
+
+    const jwtToken = extractJwtToken(req, idProviderConfig);
+
     if (!idProviderConfig.jwksUri) {
         return;
     }
-
-    const jwtToken = extractJwtToken(req, idProviderConfig);
-    log.debug(`AutoLogin: JWT Token: ${jwtToken}`);
 
     if (!jwtToken) {
         requestLib.autoLoginFailed();
@@ -221,6 +232,13 @@ exports.autoLogin = function (req) {
     const payload = jwtLib.validateTokenAndGetPayload(jwtToken, idProviderConfig);
 
     if (payload) {
+        if (idProviderConfig.autoLogin.audienceFromVhost && !accessTokenLib.isAudienceAccepted(payload)) {
+            // Refused here, before the user is created, the profile saved or groups synchronised;
+            // XP refuses the login again when the token is handed over.
+            log.debug(`AutoLogin failed: token audience ${JSON.stringify(payload.aud)} is not accepted by the virtual host`);
+            requestLib.autoLoginFailed();
+            return;
+        }
         try {
             checkClaimUsername(payload, idProviderConfig.claimUsername);
             loginLib.login(jwtToken, payload, true);
