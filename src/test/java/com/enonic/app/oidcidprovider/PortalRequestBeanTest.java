@@ -29,11 +29,8 @@ import com.enonic.xp.shared.SharedMap;
 import com.enonic.xp.shared.SharedMapService;
 import com.enonic.xp.web.HttpStatus;
 import com.enonic.xp.web.WebException;
-import com.enonic.xp.web.vhost.VirtualHost;
-import com.enonic.xp.web.vhost.VirtualHostHelper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -250,16 +247,6 @@ public class PortalRequestBeanTest
     private PortalRequest portalRequest;
 
     private PortalRequestBean bean;
-
-    private boolean accepted;
-
-    private Set<String> askedAudience;
-
-    private String askedSelf;
-
-    private String askedRequestUrl;
-
-    private int asked;
 
     @BeforeEach
     public void setUp()
@@ -558,100 +545,5 @@ public class PortalRequestBeanTest
             assertEquals( HttpStatus.CONFLICT, e.getStatus() );
             return false;
         }
-    }
-
-    /**
-     * A virtual host that records what it is asked and answers as the test says: the rule is XP's.
-     */
-    @SuppressWarnings("unchecked")
-    private void virtualHost( final String requestedPath )
-    {
-        final VirtualHost virtualHost =
-            (VirtualHost) Proxy.newProxyInstance( getClass().getClassLoader(), new Class<?>[]{VirtualHost.class}, ( proxy, method, args ) -> {
-                if ( "acceptsAudience".equals( method.getName() ) )
-                {
-                    asked++;
-                    askedAudience = (Set<String>) args[0];
-                    askedSelf = (String) args[1];
-                    askedRequestUrl = (String) args[2];
-                    return accepted;
-                }
-                return null;
-            } );
-        VirtualHostHelper.setVirtualHost( portalRequest.getRawRequest(), virtualHost );
-        VirtualHostHelper.setRequestedPath( portalRequest.getRawRequest(), requestedPath );
-    }
-
-    @Test
-    public void asksXpWithTheAudiencesAndTheUrlAsTheClientSentIt()
-    {
-        virtualHost( "/api/mcp/" );
-        accepted = true;
-
-        assertTrue( bean.acceptsAudience( List.of( "https://api.example.com/api/mcp/", "https://tenant.example.com/userinfo" ) ) );
-
-        assertEquals( Set.of( "https://api.example.com/api/mcp/", "https://tenant.example.com/userinfo" ), askedAudience );
-        assertEquals( "https://api.example.com/api/mcp/", askedRequestUrl, "the trailing slash is kept, the default port left out" );
-    }
-
-    @Test
-    public void xpDecides()
-    {
-        virtualHost( "/api/mcp" );
-        accepted = false;
-
-        assertFalse( bean.acceptsAudience( List.of( "https://api.example.com/api/other" ) ) );
-        assertEquals( 1, asked );
-    }
-
-    @Test
-    public void aPortThatIsNotTheSchemesDefaultIsNamed()
-    {
-        portalRequest.setScheme( "http" );
-        portalRequest.setHost( "localhost" );
-        portalRequest.setPort( 8080 );
-        virtualHost( "/api/mcp" );
-        accepted = true;
-
-        bean.acceptsAudience( List.of( "http://localhost:8080/api/mcp" ) );
-
-        assertEquals( "http://localhost:8080/api/mcp", askedRequestUrl );
-    }
-
-    @Test
-    public void noneOfTheAudiencesCountsAsXpsOwnName()
-    {
-        virtualHost( "/api/mcp" );
-        accepted = true;
-
-        bean.acceptsAudience( List.of( "", "-", "xp" ) );
-
-        assertFalse( askedAudience.contains( askedSelf ) );
-    }
-
-    @Test
-    public void aPathThatIsNotCanonicalNamesNoUrl()
-    {
-        virtualHost( null );
-        accepted = false;
-
-        assertFalse( bean.acceptsAudience( List.of( "https://api.example.com/api/mcp" ) ) );
-        assertNull( askedRequestUrl );
-    }
-
-    @Test
-    public void aTokenForNoAudienceIsRefusedWithoutAsking()
-    {
-        virtualHost( "/api/mcp" );
-        accepted = true;
-
-        assertFalse( bean.acceptsAudience( List.of() ) );
-        assertEquals( 0, asked );
-    }
-
-    @Test
-    public void withoutAVirtualHostNothingIsAccepted()
-    {
-        assertFalse( bean.acceptsAudience( List.of( "https://api.example.com/api/mcp" ) ) );
     }
 }

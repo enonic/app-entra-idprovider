@@ -106,15 +106,6 @@ exports.testValidConfig = () => {
                 'idprovider.myidp.pageSize': '10',
                 'idprovider.myidp.rules.allowedTenants': 'tenant1 tenant2',
 
-                'idprovider.myidp.client.0.id': 'claude',
-                'idprovider.myidp.client.0.displayName': 'Claude',
-                'idprovider.myidp.client.0.uri': 'https://claude.ai',
-                'idprovider.myidp.client.0.grantTypes': 'authorization_code refresh_token',
-                'idprovider.myidp.client.0.redirectUris': 'https://claude.ai/api/mcp/auth_callback',
-                'idprovider.myidp.client.0.scope': 'com.example.app:orders:read com.example.app:orders:write',
-                'idprovider.myidp.client.0.resource': 'https://example.com/api/mcp',
-                'idprovider.myidp.client.0.grantTtl': 'P30D',
-                'idprovider.myidp.client.0.enabled': 'false',
             }
         }
     });
@@ -122,13 +113,6 @@ exports.testValidConfig = () => {
     const configProvider = require('./configProvider');
 
     const config = configProvider.getIdProviderConfig('myidp');
-
-    test.assertJsonEquals([
-        {id: 'claude', displayName: 'Claude', uri: 'https://claude.ai', logoUri: null, policyUri: null, tosUri: null,
-         grantTypes: ['authorization_code', 'refresh_token'], redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
-         scope: ['com.example.app:orders:read', 'com.example.app:orders:write'], resource: ['https://example.com/api/mcp'],
-         grantTtl: 'P30D', enabled: false},
-    ], config.clients);
 
     test.assertEquals('displayName', config.displayName);
     test.assertEquals('description', config.description);
@@ -162,7 +146,6 @@ exports.testValidConfig = () => {
     test.assertTrue(config.autoLogin.createSession);
     test.assertFalse(config.autoLogin.wsHeader);
     test.assertJsonEquals(['audience1', 'audience2', 'audience3', 'audience4'], config.autoLogin.allowedAudience);
-    test.assertFalse(config.autoLogin.audienceFromVhost);
     test.assertTrue(config.autoLogin.applyGroups);
 
     test.assertEquals('realm_access.roles', config.groups.claim);
@@ -230,13 +213,11 @@ exports.testDefaultConfigWithRequiredOptions = () => {
     test.assertFalse(config.autoLogin.createSession);
     test.assertFalse(config.autoLogin.wsHeader);
     test.assertJsonEquals([], config.autoLogin.allowedAudience);
-    test.assertFalse(config.autoLogin.audienceFromVhost);
     test.assertFalse(config.autoLogin.applyGroups);
 
     test.assertNull(config.groups);
 
     test.assertEquals(1, config.acceptLeeway);
-    test.assertJsonEquals([], config.clients);
     test.assertNull(config.groupFilter);
     test.assertNull(config.pageSize);
     test.assertFalse(config.createAndUpdateGroupsOnLoginFromGraphApi);
@@ -485,27 +466,6 @@ exports.testMissingEndSessionUrlWithoutWellKnown = () => {
     }
 };
 
-exports.testAllowedAudienceFromVhost = () => {
-    mockWellKnownService();
-
-    test.mock('/lib/configFile/services/getConfig', {
-        getConfigOrEmpty: function () {
-            return {
-                'idprovider.myidp.oidcWellKnownEndpoint': 'wellKnownEndpoint',
-                'idprovider.myidp.autoLogin.allowedAudience': '  @@{vhost.audience} ',
-            }
-        }
-    });
-
-    const configProvider = require('./configProvider');
-    const config = configProvider.getIdProviderConfig('myidp');
-
-    test.assertTrue(config.autoLogin.audienceFromVhost);
-    test.assertJsonEquals([], config.autoLogin.allowedAudience);
-    // the provider's own issuer, where none is listed
-    test.assertJsonEquals(['issuer'], config.autoLogin.allowedIssuer);
-};
-
 exports.testAllowedIssuer = () => {
     mockWellKnownService();
 
@@ -513,7 +473,7 @@ exports.testAllowedIssuer = () => {
         getConfigOrEmpty: function () {
             return {
                 'idprovider.listed.oidcWellKnownEndpoint': 'wellKnownEndpoint',
-                'idprovider.listed.autoLogin.allowedAudience': '@@{vhost.audience}',
+                'idprovider.listed.autoLogin.allowedAudience': 'audience1',
                 'idprovider.listed.autoLogin.allowedIssuer': 'https://sts.example.com/tenant/ https://login.example.com/tenant/v2.0',
                 'idprovider.legacy.oidcWellKnownEndpoint': 'wellKnownEndpoint',
                 'idprovider.legacy.autoLogin.allowedAudience': 'audience1',
@@ -527,31 +487,7 @@ exports.testAllowedIssuer = () => {
 
     test.assertJsonEquals(['https://sts.example.com/tenant/', 'https://login.example.com/tenant/v2.0'],
         configProvider.getIdProviderConfig('listed').autoLogin.allowedIssuer);
-    // with an audience list the issuer is checked only when listed, as before
+    // the issuer is checked only when listed
     test.assertJsonEquals([], configProvider.getIdProviderConfig('legacy').autoLogin.allowedIssuer);
     test.assertJsonEquals(['issuer'], configProvider.getIdProviderConfig('legacylisted').autoLogin.allowedIssuer);
-};
-
-exports.testAllowedAudienceFromVhostCannotBeCombined = () => {
-    mockWellKnownService();
-
-    test.mock('/lib/configFile/services/getConfig', {
-        getConfigOrEmpty: function () {
-            return {
-                'idprovider.myidp.oidcWellKnownEndpoint': 'wellKnownEndpoint',
-                'idprovider.myidp.autoLogin.allowedAudience': '@@{vhost.audience} https://service.example.com/api',
-            }
-        }
-    });
-
-    const configProvider = require('./configProvider');
-
-    let thrown = null;
-    try {
-        configProvider.getIdProviderConfig('myidp');
-    } catch (e) {
-        thrown = e;
-    }
-    test.assertEquals(`Invalid configuration of 'autoLogin.allowedAudience' for ID Provider 'myidp': ` +
-                      `'@@{vhost.audience}' cannot be combined with an audience list.`, thrown);
 };
