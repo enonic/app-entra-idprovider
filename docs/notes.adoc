@@ -1,9 +1,9 @@
 = Release notes
 :imagesdir: media/
 
-== Version 5.1
+== Version 4.1
 
-Synced with OIDC ID Provider 5.1. The version number jumps from 4.0 to 5.1 to follow the upstream numbering. Requires XP 8.2.
+Synced with OIDC ID Provider 5.1. Requires XP 8.2.
 
 What's new:
 
